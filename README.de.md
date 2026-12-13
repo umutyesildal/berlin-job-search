@@ -40,6 +40,8 @@ Was du dort hochlädst oder einfügst, teilst du mit ChatGPT. Gib nur die nötig
 
 Sag dann: *"Richte meine Jobsuche ein."*
 
+**Direkt im Browser:** [Berlin Job Search online ausführen](https://socialistic.ai/de/skill/berlin-job-search-9ac81c?utm_source=github&utm_medium=readme&utm_campaign=20261208-gov-doc-application-prep&utm_content=hyperlink) – ohne lokale Plugin-Installation oder lokales Chrome-/PDF-Setup; gib auch hier nur die nötigen Angaben aus deinem Lebenslauf weiter.
+
 <details>
 <summary>Weitere Installationsmöglichkeiten</summary>
 
