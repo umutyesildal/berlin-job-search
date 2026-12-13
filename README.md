@@ -40,6 +40,8 @@ upload or paste there is shared with ChatGPT; use only the CV details you need.
 
 Then say: *"Set up my job search."*
 
+**In browser (zero config):** [Run Berlin Job Search online](https://socialistic.ai/en/skill/berlin-job-search-9ac81c?utm_source=github&utm_medium=readme&utm_campaign=20261208-gov-doc-application-prep&utm_content=hyperlink) — no plugin install or local Chrome/PDF setup needed; share only the CV details you need.
+
 <details>
 <summary>More ways to install</summary>
 
