@@ -7,7 +7,7 @@ import re
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 from _common import json_text, strip_html, write_output
 from _thresholds import VISA_KEYS, official_amounts
@@ -25,10 +25,27 @@ ENGLISH_STOPWORDS = set(
     "who will with would you your".split()
 )
 
+CEFR_LEVELS = ("A1", "A2", "B1", "B2", "C1", "C2")
+GERMAN_SUBJECT = r"\b(?:german(?:\s+language)?(?:\s+skills?)?|deutsch(?:[- ]?kenntnisse)?)\b"
+CEFR_TOKEN = (
+    r"\b(?P<level>[abc][12])\b\+?"
+    r"(?P<alternative>\s*(?:[-–—/]|or|oder|to|bis)\s*[abc][12]\b\+?)*"
+    r"(?:[- ](?:level|niveau))?"
+)
+GERMAN_LEVEL_AFTER = re.compile(
+    GERMAN_SUBJECT + r"(?:\s+in\s+wort\s+und\s+schrift)?"
+    r"(?:\s+(?:(?:is|are)\s+)?(?:required|mandatory))?\s*[:(-]?\s*"
+    r"(?:(?:at\s+least|minimum|min\.|mind(?:estens)?\.?|at|on|auf|ab|dem|the|level|niveau|cefr)\s+){0,4}"
+    + CEFR_TOKEN + r"(?:\s*\))?",
+    re.I,
+)
+GERMAN_LEVEL_BEFORE = re.compile(
+    CEFR_TOKEN + r"\s+(?:(?:in|of)\s+)?" + GERMAN_SUBJECT, re.I,
+)
 REQUIRED_GERMAN = [
     re.compile(pattern, re.I)
     for pattern in (
-        r"\b(?:fließende|fliessende|fließend|fliessend|gute|sehr gute|ausgezeichnete|fundierte|verhandlungssichere)\s+deutschkenntnisse\b",
+        r"\b(?:fließend|fliessend|(?:sehr )?gut|ausgezeichnet|fundiert|verhandlungssicher)e?[nr]?\s+deutschkenntnisse\b",
         r"\bdeutschkenntnisse\s+(?:sind\s+)?(?:fließend|fliessend)\b",
         r"\b(?:gute|sehr gute|ausgezeichnete|fundierte|verhandlungssichere|fließende|fliessende)\s+kenntnisse\s+(?:in|der)\s+deutsch(?:en)?(?:\s+sprache)?\b",
         r"\bdeutsch\s+(?:fließend|fliessend)\b",
@@ -36,65 +53,42 @@ REQUIRED_GERMAN = [
         r"\b(?:fließend|fliessend)\s+in\s+deutsch(?:\s+und\s+englisch)?(?:\s*\([^)]*\))?",
         r"\bdeutsch\s+in\s+wort\s+und\s+schrift\b",
         r"\b(?:sehr\s+)?gute[sn]?\s+deutsch\b(?![-\w])",
-        r"\bspeaks?\s+german\s+fluently\b",
-        r"\bfluent\s+(?:in\s+)?german\b",
-        r"\bfluent\s+in\s+english\s+and\s+german\b",
-        r"\bfluency\s+in\s+(?:(?:english)\s+and\s+)?german(?:\s+and\s+english)?\b",
-        r"\bfluent\s+german\s+and\s+english\b",
+        r"\bspeaks?\s+(?:both\s+)?(?:english\s+and\s+)?german(?:\s+and\s+english)?\s+fluently\b",
+        r"\bgerman\s*:\s*fluent\b",
+        r"\b(?:fluent\s+(?:in\s+)?|fluency\s+in\s+)(?:both\s+)?"
+        r"(?:english\s+and\s+)?german(?:\s+and\s+english)?\b",
         r"\b(?:excellent|strong|very good)\s+(?:written\s+and\s+verbal\s+)?"
         r"(?:communication\s+)?skills\s+in\s+english\s+and\s+german\b",
         r"\b(?:sehr\s+)?gute[nr]?\s+deutsch[- ]kenntnisse\b",
-        r"\bdeutsch[- ]kenntnisse\s*\(\s*(?:mind(?:estens)?\.?\s*)?(?:b1|b2|c1|c2)\+?\s*\)",
         r"\b(?:fließende|fliessende|gute[nr]?|sehr gute[nr]?|ausgezeichnete[nr]?|fundierte[nr]?|"
         r"verhandlungssichere[nr]?)\s+deutsch\s*-\s+und\s+(?:gute[nr]?\s+)?englischkenntnisse\b",
         r"\b(?:very\s+good|excellent|strong|proficient)\s+(?:level\s+of\s+)?german\b",
         r"\bdeutsch\s+und\s+englisch\s+auf\s+c[12]\s+bzw\.?\s+c[12](?:[- ]?niveau)\b",
         r"\bproficiency\s+in\s+german\b",
-        r"\bdeutschkenntnisse\s*\(\s*mind(?:estens)?\.?\s*(?:b2|c1|c2)\+?\s*\)",
-        r"\bdeutschkenntnisse\s+mind(?:estens)?\.?\s*(?:b2|c1|c2)\+?\b",
-        r"\bdeutsch(?:kenntnisse)?\s*(?:\(\s*)?(?:b2|c1|c2)\+?(?:[- ]level)?\s*\)?(?=\W|$)",
-        r"\bdeutsch\s+auf\s+(?:dem\s+)?(?:b2|c1|c2)\+?[- ]niveau\b",
-        r"\bgerman\s*(?:\(\s*)?(?:b2|c1|c2)\+?(?:[- ]level)?\s*\)?(?=\W|$)",
-        r"\bgerman\s+(?:at|on)\s+(?:the\s+)?(?:b2|c1|c2)\+?\s+level\b",
-        r"\bgerman\s+language\s+skills?\s*\(\s*(?:b2|c1|c2)\+?(?:[- ]level)?\s*\)",
-        r"\bgerman\s+(?:is\s+)?a\s+must\b",
         r"\bnative\s+(?:level\s+)?german\b",
         r"\bdeutsch(?:kenntnisse)?\s+(?:auf\s+)?(?:muttersprachlichem|muttersprachler)\w*\s+niveau\b",
         r"\bsehr gute kenntnisse der deutschen sprache\b",
     )
 ]
-NICE_GERMAN = [
-    re.compile(pattern, re.I)
-    for pattern in (
-        r"\bgerman(?:\s+language)?(?:\s+skills?)?\s+(?:is|are)?\s*(?:(?:a|an)\s+)?(?:plus|bonus|advantage|advantageous|nice to have|preferred|desirable)\b",
-        r"\bdeutschkenntnisse\s+(?:sind\s+)?(?:von vorteil|wünschenswert|wuenschenswert|ein plus)\b",
-        r"\bdeutsch\s+(?:ist\s+)?(?:ein\s+)?(?:plus|vorteil|bonus|wünschenswert|wuenschenswert)\b",
-    )
-]
-NOT_REQUIRED_GERMAN = [
-    re.compile(pattern, re.I)
-    for pattern in (
-        r"\bno german required\b",
-        r"\bgerman\s+(?:is\s+)?not required\b",
-        r"\bkeine deutschkenntnisse erforderlich\b",
-        r"\bdeutschkenntnisse sind nicht erforderlich\b",
-        r"\benglish is our\s+(?:working|company)\s+language\b",
-        r"\benglish is the (?:working|company) language\b",
-    )
-]
-
+# Share predicates across coordinated languages, but keep CEFR matching German-only.
+GERMAN_NOUN = re.compile(r"(?:\benglish\s+and\s+)?" + GERMAN_SUBJECT + r"(?:\s+and\s+english\b)?", re.I)
+GERMAN_PREDICATE = (
+    r"\s*(?:[:(–-]\s*)?(?:or (?:above|higher|better)\s+)?"
+    r"(?:(?:is|are|would be|will be|ist|sind|werden|wird)\s+)?"
+)
+GERMAN_MANDATORY = re.compile(
+    GERMAN_PREDICATE + r"(?P<negative>(?:not|by no means|nicht|keine?)\s+)?(?:zwingend\s+)?"
+    r"(?:required|needed|mandatory|essential|necessary|a must|a requirement|"
+    r"erforderlich|notwendig|vorausgesetzt|voraussetzung|pflicht|ein muss|muss)\b", re.I,
+)
 GERMAN_QUALIFIER = re.compile(
-    r"\b(?:a\s+plus|plus|bonus|advantage|advantageous|nice\s+to\s+have|preferred|"
-    r"desirable|von\s+vorteil|wünschenswert|wuenschenswert|ein\s+plus)\b(?!\s*:)",
+    GERMAN_PREDICATE + r"(?:(?:a|an|ein)\s+)?"
+    r"(?:plus|bonus|advantage|advantageous|nice[- ]to[- ]have|preferred|optional|"
+    r"desirable|(?:von\s+)?vorteil|wünschenswert|wuenschenswert)\b(?!\s*:)",
     re.I,
 )
 SENTENCE_BREAK = re.compile(r"[.!?;\n]")
-EVIDENCE_BREAK = re.compile(r"[.!?;\n•]")
-LANGUAGE_NOUN = r"(?:german|english|deutsch\w*|englisch\w*)"
-GERMAN_CLAUSE_BREAK = re.compile(
-    r"[,;.!?\n•]|\b(?:und|and)\b(?=\s+" + LANGUAGE_NOUN + r"\b)",
-    re.I,
-)
+EVIDENCE_BREAK = re.compile(r"(?<!\bmind)(?<!\bmin)(?<!\bbzw)\.|[!?;\n•]", re.I)
 TITLE_GERMAN_REQUIRED = [
     re.compile(pattern, re.I)
     for pattern in (
@@ -104,6 +98,28 @@ TITLE_GERMAN_REQUIRED = [
         r"\bdeutschsprachig\w*\b",
     )
 ]
+VISA_SPONSORSHIP = r"(?:work[- ])?vis(?:a|ums?)[- ]?sponsor(?:ship|ing)"
+SPONSOR_VISA = (
+    rf"(?:sponsor\s+(?:(?:a|your)\s+)?(?:work\s+)?visas?|(?:offer|provide|support)\s+{VISA_SPONSORSHIP})"
+)
+VISA_AVAILABLE = r"(?:available|possible|offered|provided|supported|möglich|moeglich|verfügbar|angeboten)"
+VISA_PREDICATE = rf"{VISA_SPONSORSHIP}(?:\s*:\s*|\s+)(?:(?:is|will be|ist|wird)\s+)?"
+# Match denials first: "No visa sponsorship available" contains a shorter positive statement.
+VISA_STATEMENT = re.compile(
+    r"\b(?P<unavailable>"
+    rf"(?:no|without|kein(?:e|en)?)\s+{VISA_SPONSORSHIP}"
+    r"(?!\s+(?:(?:is|wird)\s+)?(?:required|needed|necessary|erforderlich))"
+    r"|(?:cannot|can not|can['’]t|do not|does not|don['’]t|will not|won['’]t|unable to|not able to)"
+    rf"\s+(?:currently\s+)?{SPONSOR_VISA}"
+    rf"|{VISA_PREDICATE}(?:(?:(?:currently|leider)\s+)?(?:not|nicht)\s+{VISA_AVAILABLE}"
+    r"|no|nein|unavailable|cannot be (?:provided|offered))"
+    r"|(?:wir\s+)?sponsern\s+keine\s+visa|kein\s+visum\s+sponsern)\b"
+    r"|\b(?P<supported>"
+    rf"we\s+(?:(?:can|will|do)\s+)?{SPONSOR_VISA}"
+    rf"|wir\s+(?:bieten\s+{VISA_SPONSORSHIP}|sponsern\s+visa)"
+    rf"|{VISA_PREDICATE}(?:yes|ja|(?:(?:currently|can be)\s+)?{VISA_AVAILABLE}))\b",
+    re.I,
+)
 AGENCY_PATTERNS = [
     re.compile(pattern, re.I)
     for pattern in (
@@ -124,7 +140,7 @@ AGENCY_PATTERNS = [
 ]
 
 MONEY_NUMBER = r"(?<![A-Za-z])(?<!\d)(?:\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
-MONEY_TOKEN = r"(?:€\s*)?" + MONEY_NUMBER + r"\s*k?(?![A-Za-z])\s*(?:€|euro|eur)?"
+MONEY_TOKEN = r"(?:€\s*|\beur(?:o)?\s+)?" + MONEY_NUMBER + r"\s*k?(?![A-Za-z])\s*(?:€|euro|eur)?"
 RANGE_PATTERNS = (
     re.compile(r"\bzwischen\s+(?P<left>" + MONEY_TOKEN + r")\s+und\s+(?P<right>" + MONEY_TOKEN + r")", re.I),
     re.compile(r"\bfrom\s+(?P<left>" + MONEY_TOKEN + r")\s+to\s+(?P<right>" + MONEY_TOKEN + r")", re.I),
@@ -409,65 +425,117 @@ def _sentence_evidence(text: str, span: tuple[int, int]) -> str:
     return evidence or text[start:end].strip()
 
 
+def german_fit(candidate: str, required: Optional[str], requirement: str) -> str:
+    """Compare only stated CEFR levels; qualitative and inferred requirements have no rank."""
+    if requirement in ("nice_to_have", "not_required"):
+        return "not_required"
+    candidate = candidate.strip().upper()
+    required = required.strip().upper() if required else None
+    if requirement != "required" or candidate not in CEFR_LEVELS or required not in CEFR_LEVELS:
+        return "unknown"
+    return "meets" if CEFR_LEVELS.index(candidate) >= CEFR_LEVELS.index(required) else "below"
+
+
+def _german_mentions(text: str) -> Iterator[tuple[int, int, bool, Optional[str]]]:
+    """Merge overlapping signals so one qualifier governs e.g. 'Fluent German (B2)'."""
+    signals = []
+    for pattern in [GERMAN_NOUN, *REQUIRED_GERMAN, GERMAN_LEVEL_AFTER, GERMAN_LEVEL_BEFORE]:
+        for match in pattern.finditer(text):
+            # In unpunctuated lists like "English C1 German B2", C1 belongs to English.
+            if pattern is GERMAN_LEVEL_BEFORE and re.search(
+                r"\b(?:english|englisch\w*)\s*:?\s*$", text[max(0, match.start() - 35):match.start()], re.I
+            ):
+                continue
+            if pattern is GERMAN_LEVEL_AFTER and re.match(
+                r"\s+(?:english|englisch\w*)\b(?!\s*[:(]?\s*[abc][12]\b)", text[match.end():match.end() + 35], re.I
+            ):
+                continue
+            groups = match.groupdict()
+            level = None if groups.get("alternative") else groups.get("level")
+            signals.append((match.start(), match.end(), pattern is not GERMAN_NOUN, level))
+    start, end, explicit, level = 0, 0, False, None
+    for left, right, strong, cefr in sorted(signals):
+        if left >= end:
+            if end:
+                yield start, end, explicit, level
+            start, end, explicit, level = left, right, strong, cefr
+        else:
+            end = max(end, right)
+            explicit = explicit or strong
+            level = level or cefr
+    if end:
+        yield start, end, explicit, level
+
+
+def _german_status(prefix: str, suffix: str, explicit: bool) -> Optional[str]:
+    predicate = GERMAN_MANDATORY.match(suffix)
+    optional = GERMAN_QUALIFIER.match(suffix)
+    # A bare adjective in e.g. "no German clients" isn't a language statement.
+    if not explicit and not predicate and not optional and re.match(r"\s+\w", suffix):
+        return None
+    if (predicate and predicate["negative"]) or re.search(
+        r"\b(?:no|keine[nr]?|(?:not|don['’]t|won['’]t)\s+(?:require|need|have)"
+        r"(?:\s+to(?:\s+(?:speak|have|be))?)?)(?:\s+at least)?\s+$", prefix, re.I,
+    ):
+        return "not_required"
+    if optional or re.search(
+        r"\b(?:nice[- ]to[- ]have|optional|preferred|wünschenswert)\s*:\s*$", prefix, re.I,
+    ):
+        return "nice_to_have"
+    if explicit or predicate or re.search(r"\b(?:must speak|required:|we require)\s+$", prefix, re.I):
+        return "required"
+    return None
+
+
+def _german_details(
+    text: str,
+    language: str,
+    title: Optional[str] = None,
+) -> tuple[str, list[str], bool, Optional[str]]:
+    title_text = str(title or "").strip()
+    evidence: dict[str, list[str]] = {"required": [], "nice_to_have": [], "not_required": []}
+    levels = set()
+    if title_text and any(pattern.search(title_text) for pattern in TITLE_GERMAN_REQUIRED):
+        evidence["required"].append(title_text)
+    for source in (title_text, text):
+        for start, end, explicit, level in _german_mentions(source):
+            status = _german_status(source[max(0, start - 60):start], source[end:end + 60], explicit)
+            if not status:
+                continue
+            quote = _sentence_evidence(source, (start, end))
+            if quote not in evidence[status]:
+                evidence[status].append(quote)
+            if status == "required" and level:
+                levels.add(level.upper())
+    for status, quotes in evidence.items():
+        if quotes:
+            return status, quotes, False, levels.pop() if len(levels) == 1 else None
+    if language == "de":
+        return "required", [], True, None
+    return "unknown", [], False, None
+
+
 def german_requirement(
     text: str,
     language: str,
     title: Optional[str] = None,
 ) -> tuple[str, list[str], bool]:
-    title_text = str(title or "").strip()
-    if title_text and any(pattern.search(title_text) for pattern in TITLE_GERMAN_REQUIRED):
-        return "required", [title_text], False
+    return _german_details(text, language, title)[:3]
 
-    required_matches = [
-        match.span()
-        for pattern in REQUIRED_GERMAN
-        for match in pattern.finditer(text)
-    ]
-    nice_matches = [
-        match.span()
-        for pattern in NICE_GERMAN
-        for match in pattern.finditer(text)
-    ]
-    not_required_matches = [
-        match.span()
-        for pattern in NOT_REQUIRED_GERMAN
-        for match in pattern.finditer(text)
-    ]
 
-    def is_qualified(span: tuple[int, int]) -> bool:
-        end = span[1]
-        clause_break = GERMAN_CLAUSE_BREAK.search(text, end)
-        clause_end = clause_break.start() if clause_break else len(text)
-        window_end = min(clause_end, end + 41)
-        qualifier = GERMAN_QUALIFIER.search(text, end, window_end)
-        return bool(qualifier and qualifier.start() - end <= 40)
-
-    if required_matches:
-        result = (
-            "nice_to_have"
-            if all(is_qualified(span) for span in required_matches)
-            else "required"
-        )
-        matches = required_matches
-    elif nice_matches:
-        result = "nice_to_have"
-        matches = nice_matches
-    elif not_required_matches:
-        result = "not_required"
-        matches = not_required_matches
-    else:
-        matches = []
-        result = "unknown"
-    if matches:
-        snippets = []
-        for span in matches:
-            snippet = _sentence_evidence(text, span)
-            if snippet not in snippets:
-                snippets.append(snippet)
-        return result, snippets, False
-    if language == "de":
-        return "required", [], True
-    return "unknown", [], False
+def _visa_sponsorship(text: str, title: Optional[str] = None) -> tuple[str, list[str]]:
+    """Only direct sponsorship statements count, not relocation or permit requirements."""
+    evidence = []
+    statuses = set()
+    for source in (str(title or "").strip(), text):
+        for match in VISA_STATEMENT.finditer(source):
+            quote = _sentence_evidence(source, match.span())
+            if quote.endswith("?"):
+                continue
+            statuses.add(match.lastgroup)
+            if quote not in evidence:
+                evidence.append(quote)
+    return (statuses.pop() if len(statuses) == 1 else "unknown"), evidence
 
 
 def _agency_experience_mention(text: str, start: int) -> bool:
@@ -756,7 +824,8 @@ def analyze(
     integrity = integrity_of(text)
     text = clean_text(text)
     language = language_of(text)
-    german, evidence, inferred = german_requirement(text, language, title)
+    german, evidence, inferred, german_level = _german_details(text, language, title)
+    sponsorship, sponsorship_evidence = _visa_sponsorship(text, title)
     salary, annual_gross = _salary_details(text)
     reference_date = as_of or dt.date.today()
     amounts = official_amounts(reference_date)
@@ -785,6 +854,7 @@ def analyze(
         "integrity": integrity,
         "ad_language": language,
         "german_required": german,
+        "german_level": german_level,
         "german_evidence": evidence,
         "inferred": inferred,
         "english_required": bool(re.search(
@@ -798,6 +868,9 @@ def analyze(
             lower,
         )),
         "salary": salary,
+        "annual_gross_min": annual_gross,
+        "visa_sponsorship": sponsorship,
+        "visa_sponsorship_evidence": sponsorship_evidence,
         "visa_salary_check": visa_check,
         "visa_salary_reference_year": reference_date.year if has_visa_amounts else None,
         "remote_mode": remote_mode(text),
@@ -813,9 +886,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Analyze language, requirements and compensation signals in a job ad.")
     parser.add_argument("file", nargs="?", default="-", metavar="FILE|-",
                         help="Text/HTML file to analyze, or - for stdin (default)")
+    parser.add_argument("--german-level", type=str.upper, choices=CEFR_LEVELS,
+                        help="Compare your CEFR German level to the stated requirement")
     args = parser.parse_args()
     text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
-    write_output(json_text(analyze(text)))
+    result = analyze(text)
+    if args.german_level:
+        result["german_fit"] = german_fit(args.german_level, result["german_level"], result["german_required"])
+    write_output(json_text(result))
     return 0
 
 

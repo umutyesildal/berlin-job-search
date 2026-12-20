@@ -1,3 +1,5 @@
+import io
+import json
 import sys
 import unittest
 from datetime import date
@@ -8,7 +10,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "skills" / "berlin-job-search" /
 sys.path.insert(0, str(SCRIPTS))
 
 from _thresholds import VISA_KEYS, official_amounts
-from analyze_jd import analyze, salary_of
+from analyze_jd import CEFR_LEVELS, analyze, german_fit, main, salary_of
 
 REFERENCE_DATE = date(2026, 11, 22)
 
@@ -37,6 +39,7 @@ class AnalyzeJobAdTests(unittest.TestCase):
     def test_nice_to_have_phrasings(self):
         for text in (
             "German is a plus.",
+            "German and English are a plus.",
             "German is a bonus.",
             "German is an advantage.",
             "German is advantageous.",
@@ -47,21 +50,116 @@ class AnalyzeJobAdTests(unittest.TestCase):
             "Deutschkenntnisse sind von Vorteil.",
             "Deutschkenntnisse sind wünschenswert.",
             "No German required. Fluent German is a plus.",
+            "Fluent German (C1) would be an advantage.",
+            "German (min. B2) or higher preferred.",
+            "You speak German and English fluently (optional).",
+            "Fluency in both German and English is a nice-to-have.",
+            "Nice to have: B2 German.",
+            "Deutschkenntnisse (mind. B2) sind von Vorteil.",
+            "German is optional, English C1 is mandatory.",
         ):
             with self.subTest(text=text):
                 result = analyze(text)
                 self.assertEqual(result["german_required"], "nice_to_have")
+                self.assertIsNone(result["german_level"])
                 self.assertTrue(result["german_evidence"])
 
     def test_not_required_phrasings(self):
         for text in (
             "No German required.",
             "German is not required.",
+            "German and English are not required.",
             "Keine Deutschkenntnisse erforderlich.",
-            "English is our working language.",
+            "German (B2) is not required.",
+            "Fluency in both German and English is not mandatory.",
+            "We do not require fluent German.",
+            "You will not need B2 German.",
+            "Deutschkenntnisse auf B2-Niveau sind nicht erforderlich.",
+            "Keine guten Deutschkenntnisse erforderlich.",
         ):
             with self.subTest(text=text):
-                self.assertEqual(analyze(text)["german_required"], "not_required")
+                result = analyze(text)
+                self.assertEqual(result["german_required"], "not_required")
+                self.assertIsNone(result["german_level"])
+
+    def test_english_company_language_does_not_rule_out_german(self):
+        for text in ("English is our working language.", "English is the company language."):
+            with self.subTest(text=text):
+                result = analyze(text)
+                self.assertTrue(result["english_required"])
+                self.assertEqual(result["german_required"], "unknown")
+                self.assertEqual(result["german_evidence"], [])
+
+    def test_german_requirements_without_a_single_explicit_cefr(self):
+        for text in (
+            "German is required for this role. English is a plus.",
+            "German and English are required.",
+            "You must speak German and English.",
+            "German: fluent, English: C2",
+            "German B1 or B2 depending on the team.",
+            "German (B1–B2) required.",
+            "B1/B2 German required.",
+            "Fluency in both German and English is mandatory.",
+            "You speak German and English fluently.",
+            "Fluent German and English (C1) required.",
+            "German is mandatory, C2 English is a plus.",
+            "German is required - C1 English mandatory.",
+            "B2 German is optional. Fluent German is required.",
+        ):
+            with self.subTest(text=text):
+                result = analyze(text)
+                self.assertEqual(result["german_required"], "required")
+                self.assertFalse(result["inferred"])
+                self.assertIsNone(result["german_level"])
+
+    def test_cefr_belongs_to_required_german_not_english_or_optional_skills(self):
+        self.assertIsNone(analyze("German and English C1")["german_level"])
+        for text, expected in (
+            ("You will need at least B2 in German.", "B2"),
+            ("German A1 and English C2 required.", "A1"),
+            ("English: C1; German: a2.", "A2"),
+            ("Deutschkenntnisse (mind. B1) und Englisch C1.", "B1"),
+            ("C2 English and B2 German required.", "B2"),
+            ("English C2 German C1.", "C1"),
+            ("German B2 English C1.", "B2"),
+            ("German at C2 level is required.", "C2"),
+            ("B1 German required. German C1 would be a plus.", "B1"),
+        ):
+            with self.subTest(text=text):
+                result = analyze(text)
+                self.assertEqual(result["german_required"], "required")
+                self.assertEqual(result["german_level"], expected)
+                self.assertFalse(result["inferred"])
+
+    def test_later_german_requirement_overrides_onboarding_exemption(self):
+        requirement = "B2 German is mandatory after probation."
+        result = analyze("No German required for onboarding. " + requirement)
+        self.assertEqual(result["german_required"], "required")
+        self.assertEqual(result["german_level"], "B2")
+        self.assertEqual(result["german_evidence"], [requirement])
+
+    def test_german_fit_requires_known_levels_and_a_requirement(self):
+        self.assertEqual(CEFR_LEVELS, ("A1", "A2", "B1", "B2", "C1", "C2"))
+        self.assertEqual(german_fit("b2", "B2", "required"), "meets")
+        self.assertEqual(german_fit("C1", "B2", "required"), "meets")
+        self.assertEqual(german_fit("A2", "B1", "required"), "below")
+        self.assertEqual(german_fit("C2", None, "required"), "unknown")
+        self.assertEqual(german_fit("fluent", "B2", "required"), "unknown")
+        self.assertEqual(german_fit("B2", "B2", "unknown"), "unknown")
+        self.assertEqual(german_fit("A1", "C1", "nice_to_have"), "not_required")
+        self.assertEqual(german_fit("A1", None, "not_required"), "not_required")
+
+    def test_cli_includes_german_fit_only_when_requested(self):
+        for args in ([], ["--german-level", "b1"]):
+            with self.subTest(args=args), patch.object(sys, "argv", ["analyze_jd.py"] + args), \
+                    patch.object(sys, "stdin", io.StringIO("German B2 required.")), \
+                    patch.object(sys, "stdout", new_callable=io.StringIO) as output:
+                self.assertEqual(main(), 0)
+                result = json.loads(output.getvalue())
+                if args:
+                    self.assertEqual(result["german_fit"], "below")
+                else:
+                    self.assertNotIn("german_fit", result)
 
     def test_german_ad_without_statement_is_inferred_required(self):
         result = analyze("Wir suchen eine Person für unser Team und freuen uns auf Ihre Bewerbung.")
@@ -108,6 +206,73 @@ class AnalyzeJobAdTests(unittest.TestCase):
         below = analyze("Salary: 45,934 EUR gross per year", as_of=REFERENCE_DATE)["visa_salary_check"]
         self.assertFalse(below["blue_card_shortage_or_graduate"])
         self.assertEqual(official_amounts(REFERENCE_DATE)["blue_card_regular"], 50700)
+
+    def test_visa_salary_accepts_prefix_eur_without_relaxing_gross_basis(self):
+        prefix = analyze("Annual gross salary: EUR 55,000 per year.", as_of=REFERENCE_DATE)
+        suffix = analyze("Salary: 55,000 EUR gross per year", as_of=REFERENCE_DATE)
+        self.assertEqual(prefix["salary"]["annual_min"], 55000)
+        self.assertTrue(prefix["visa_salary_check"]["blue_card_regular"])
+        self.assertEqual(prefix["visa_salary_check"], suffix["visa_salary_check"])
+        for text in (
+            "Annual net salary: EUR 55,000 per year.",
+            "Annual gross salary up to EUR 55,000 per year.",
+            "Annual gross salary: EUR 55,000 per year including bonus.",
+            "Annual gross salary: USD 55,000 per year.",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(analyze(text, as_of=REFERENCE_DATE)["visa_salary_check"])
+
+    def test_explicit_sponsorship_statements_in_both_languages(self):
+        for text, expected in (
+            ("We offer visa sponsorship.", "supported"),
+            ("We can sponsor work visas.", "supported"),
+            ("Visa sponsorship is available.", "supported"),
+            ("Wir bieten Visa-Sponsoring an.", "supported"),
+            ("Visumsponsoring ist möglich.", "supported"),
+            ("No visa sponsorship available.", "unavailable"),
+            ("We cannot sponsor visas.", "unavailable"),
+            ("We do not provide visa sponsorship.", "unavailable"),
+            ("Visa sponsorship is not possible.", "unavailable"),
+            ("Visa sponsorship: not available.", "unavailable"),
+            ("Wir bieten kein Visa-Sponsoring an.", "unavailable"),
+            ("Visum-Sponsoring wird nicht angeboten.", "unavailable"),
+            ("Wir können kein Visum sponsern.", "unavailable"),
+        ):
+            with self.subTest(text=text):
+                result = analyze("Join our team. " + text)
+                self.assertEqual(result["visa_sponsorship"], expected)
+                self.assertEqual(result["visa_sponsorship_evidence"], [text])
+
+    def test_sponsorship_is_not_inferred_from_immigration_or_uncertain_language(self):
+        for text in (
+            "We provide relocation assistance and support with moving costs.",
+            "You need a valid work permit in Germany.",
+            "Eine gültige Arbeitserlaubnis ist erforderlich.",
+            "Visa sponsorship may be available.",
+            "Visa sponsorship is not guaranteed.",
+            "Do you need visa sponsorship?",
+            "No visa sponsorship required.",
+        ):
+            with self.subTest(text=text):
+                result = analyze(text)
+                self.assertEqual(result["visa_sponsorship"], "unknown")
+                self.assertEqual(result["visa_sponsorship_evidence"], [])
+
+    def test_conflicting_sponsorship_statements_retain_both_quotes(self):
+        quotes = ["We provide visa sponsorship.", "Visa-Sponsoring ist nicht möglich."]
+        result = analyze(" ".join(quotes))
+        self.assertEqual(result["visa_sponsorship"], "unknown")
+        self.assertEqual(result["visa_sponsorship_evidence"], quotes)
+
+    def test_sponsorship_in_title_and_conflicting_description(self):
+        title = "Engineer - Visa sponsorship available"
+        result = analyze("Join our team.", title=title)
+        self.assertEqual(result["visa_sponsorship"], "supported")
+        self.assertEqual(result["visa_sponsorship_evidence"], [title])
+        denial = "We cannot sponsor visas."
+        result = analyze(denial, title=title)
+        self.assertEqual(result["visa_sponsorship"], "unknown")
+        self.assertEqual(result["visa_sponsorship_evidence"], [title, denial])
 
     def test_calculated_figures_do_not_enable_a_visa_salary_check(self):
         planning = [{"key": key, "effective_from": "2099-01-01", "status": "calculated",
@@ -465,6 +630,7 @@ class AnalyzeJobAdTests(unittest.TestCase):
         unrelated = analyze("We are a German company serving the German market.")
         self.assertEqual(unrelated["german_required"], "unknown")
         self.assertFalse(unrelated["inferred"])
+        self.assertEqual(analyze("We have no German clients.")["german_required"], "unknown")
         bare_english = analyze("The posting mentions Deutsch-Kenntnisse.")
         self.assertEqual(bare_english["german_required"], "unknown")
         self.assertFalse(bare_english["inferred"])

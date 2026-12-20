@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import html
 import json
 import re
@@ -8,6 +9,7 @@ import sys
 import urllib.parse
 from html.parser import HTMLParser
 from typing import Any, Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from _common import (
     USER_AGENT,
@@ -279,7 +281,7 @@ def fetch_daily_berlin_job(address: str, job_id: str) -> dict[str, Any]:
     elif is_linkedin_url(original_url):
         result = linkedin_detail(original_url)
     elif original_url:
-        result = fetch_detail(original_url)
+        result = _fetch_detail(original_url)
     else:
         result = {
             "title": record.get("title") or "",
@@ -324,7 +326,54 @@ def fetch_daily_berlin_job(address: str, job_id: str) -> dict[str, Any]:
     return result
 
 
-def fetch_detail(address: str) -> dict[str, Any]:
+def _parse_expiry_timestamp(value: str) -> dt.datetime:
+    # Restrict the separator and offset: fromisoformat also accepts non-ISO input.
+    match = re.fullmatch(
+        r"(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2})(?::(\d{2})(?:\.(\d+))?)?"
+        r"(Z|[+-]\d{2}:?[0-5]\d)?", value,
+    )
+    if not match:
+        raise ValueError("Invalid validThrough timestamp")
+    minutes, seconds, fraction, offset = match.groups(default="")
+    # Normalize fractions and offsets for Python 3.9's narrower fromisoformat support.
+    timestamp = "{}:{}.{}".format(minutes, seconds or "00", fraction[:6].ljust(6, "0"))
+    if len(offset) == 5:
+        offset = offset[:3] + ":" + offset[3:]
+    deadline = dt.datetime.fromisoformat(timestamp + offset.replace("Z", "+00:00"))
+    if deadline.tzinfo is None:
+        deadline = deadline.replace(tzinfo=ZoneInfo("Europe/Berlin"))
+        if deadline.utcoffset() != deadline.replace(fold=1).utcoffset():
+            raise ValueError("Ambiguous or nonexistent Berlin time at a DST change")
+    return deadline
+
+
+def expiry_status(valid_through: Optional[str], now: Optional[dt.datetime] = None) -> str:
+    """Compare only the stated deadline; a future deadline does not confirm a vacancy."""
+    if not isinstance(valid_through, str) or not valid_through.strip():
+        return "unknown"
+    value = valid_through.strip()
+    now = now or dt.datetime.now(dt.timezone.utc)
+    try:
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=ZoneInfo("Europe/Berlin"))
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            today = now.astimezone(ZoneInfo("Europe/Berlin")).date()
+            expired = today > dt.date.fromisoformat(value)
+        else:
+            deadline = _parse_expiry_timestamp(value)
+            expired = now.astimezone(dt.timezone.utc) > deadline.astimezone(dt.timezone.utc)
+    except (ValueError, OverflowError, ZoneInfoNotFoundError):
+        return "unknown"
+    return "expired" if expired else "not_expired"
+
+
+def fetch_detail(address: str, *, now: Optional[dt.datetime] = None) -> dict[str, Any]:
+    detail = _fetch_detail(address)
+    detail["expiry_status"] = expiry_status(detail.get("valid_through"), now)
+    return detail
+
+
+def _fetch_detail(address: str) -> dict[str, Any]:
     dbj_id = daily_berlin_job_id(address)
     if dbj_id is not None:
         return fetch_daily_berlin_job(address, dbj_id)
@@ -369,9 +418,21 @@ def fetch_detail(address: str) -> dict[str, Any]:
 def markdown(detail: dict[str, Any]) -> str:
     lines = ["# {}".format(detail.get("title") or "Job detail")]
     for key, label in (("company", "Company"), ("location", "Location"), ("date_posted", "Posted"),
-                       ("valid_through", "Valid through"), ("employment_type", "Employment type"),
+                       ("valid_through", "Valid through"), ("expiry_status", "Expiry status"),
+                       ("employment_type", "Employment type"),
                        ("base_salary", "Base salary"), ("url", "URL")):
         lines.append("- **{}:** {}".format(label, detail.get(key) or "—"))
+        if key == "expiry_status" and detail.get(key) == "not_expired":
+            lines[-1] += " (deadline only; availability not verified)"
+    analysis = detail["analysis"]
+    for key, label, evidence_key in (
+        ("german_level", "German level", "german_evidence"),
+        ("visa_sponsorship", "Visa sponsorship", "visa_sponsorship_evidence"),
+    ):
+        if analysis.get(key):
+            lines.append("- **{}:** {}".format(label, analysis[key]))
+            for quote in analysis.get(evidence_key) or []:
+                lines.append("  - “{}”".format(html.escape(" ".join(quote.split()), quote=False)))
     for key, label in (("via", "Daily Berlin Jobs source"), ("role", "Role"), ("level", "Level"),
                        ("work_mode", "Work mode"), ("tech_stack", "Tech stack"),
                        ("detail_url", "Daily Berlin Jobs detail URL")):

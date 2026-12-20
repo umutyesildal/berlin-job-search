@@ -5,8 +5,8 @@ license: MIT
 compatibility: Scripts need Python 3.9+ (standard library only) and internet access. Portal recipes optionally use a browser automation tool.
 metadata:
   author: umutyesildal
-  version: "0.2.0"
-  data-as-of: "2026-11"
+  version: "0.3.0"
+  data-as-of: "2026-12"
 ---
 
 # Berlin Job Search
@@ -132,6 +132,10 @@ These facts change everything:
    evidence that German isn't required, unlike `--english-only`, which also keeps unknowns.
    `--hide-tracked` reads the local `job-search/tracker.csv` and hides jobs already applied to
    or rejected. The tracker is not sent to job sources or changed by the search.
+   Use `--german-level B1` with the user's stated CEFR level to compare, not exclude, jobs.
+   `--min-salary 55000` checks the lower end of explicit gross annual EUR pay (including
+   reliably annualized pay). Add `--include-unknown-salary` to keep incomparable or missing
+   pay for review. `--stats` summarizes only the final returned sample, not the market.
 
 5. **Filter for relevance, then against the profile.** Drop every job whose title isn't the
    target role or a close variant (a recruiter search must not show engineers hired *by* staffing
@@ -215,14 +219,18 @@ recognition (`references/visa-and-work-permits.md`).
 
 - `german_required: required` with `inferred: true` means a German ad with no stated requirement.
   Assume German is needed.
-- `unknown` on an English ad: likely English-friendly. Check the requirements before saying "no
-  German needed".
+- `unknown` is not evidence that German is optional. Compare `german_level` only when the ad
+  states a CEFR requirement. `german_fit` compares that requirement with the user's level;
+  quote the evidence, including any condition or deadline. Do not convert 'fluent' to C1.
+- Quote `visa_sponsorship_evidence` when reporting `visa_sponsorship`. Relocation, pay and a
+  right-to-work requirement alone do not establish sponsorship. Confirm unknowns with the employer.
 - `visa_salary_check` is a salary comparison only, not a permit decision. Read
   `visa_salary_reference_year` and verify the figure in `references/thresholds.md`. A null year
   means official figures for that year are missing. If the year is set but the check is null,
   ask for the actual gross pay and, for hourly pay, contracted weekly hours. Market estimates
   cannot fill in missing offer terms.
 - An `agency_or_temp` flag is not disqualifying, but the user should know the real employer.
-- Postings close fast. Check the link before drafting an application.
+- Skip details marked `expiry_status: expired`. A future deadline or missing date does not prove
+  the vacancy is open. Check the link before drafting.
 - To add employers to `assets/companies.json`, see `references/api-sources.md` for how to find
   the ATS and slug.
