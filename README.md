@@ -20,6 +20,8 @@ Job hunting in Germany has rules nobody writes down:
 This skill gives your AI agent that knowledge, plus live job data and tools that do the
 boring parts. It is free and open source, and needs no API keys.
 
+**Sister skill:** Moving to Berlin? Also see [Berlin Apartment Search](https://github.com/umutyesildal/berlin-apartment-search) — scam and rent checks for Berlin flats.
+
 ## Quick start
 
 **Claude Code**
@@ -138,10 +140,24 @@ Other agents use the same skill in plain chat. Some example prompts:
 | freehire.me | Optional tech source |
 | [EuroJobs.ai](https://eurojobs.ai/docs/api) | Optional tech source: IT jobs across Germany and Europe from employers' own job boards (public keyless API; results link back to eurojobs.ai) |
 
-## Privacy and safety
+## Search filters
 
 Narrow a CLI search with `--salary-disclosed` (numeric pay), `--no-german-required` (explicitly
 not required, not unknown), and `--hide-tracked` (already applied to or rejected in your local tracker).
+
+Compare your German level and pay floor without losing jobs that omit salary:
+
+```bash
+python3 skills/berlin-job-search/scripts/search.py --what "Software Engineer" --where Berlin \
+  --sources arbeitnow,freehire --with-description --german-level B1 \
+  --min-salary 55000 --include-unknown-salary --stats
+```
+
+The search compares explicit CEFR requirements without filtering by language level. The pay
+floor uses the lower end of confirmed gross annual EUR pay. Check the quoted sponsorship
+evidence in JSON; relocation alone is not sponsorship. Counts describe the returned sample only.
+
+## Privacy and safety
 
 - Privacy policy: [PRIVACY.md](PRIVACY.md).
 - When you work locally, your CV, profile and tracker are stored on your machine in `job-search/`. Inside a Git repository, that folder gets its own `.gitignore`, so `git add .` won't pick it up. Files committed earlier are flagged, not changed. If you share these details with a hosted assistant, its provider processes them under its own privacy policy.

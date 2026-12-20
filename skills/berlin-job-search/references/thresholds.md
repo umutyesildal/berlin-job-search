@@ -13,9 +13,9 @@ Annual reference figures. **Calculated** rows are for planning until confirmed b
 | 2026-01-01 | Chancenkarte living funds | €1,091 net/month | official | [Source](https://uk.diplo.de/uk-en/02/visa/chancenkarte-2659588) |
 | 2026-01-01 | Statutory minimum wage | €13.90 gross/hour | official | [Source](https://www.gesetze-im-internet.de/milov5/__1.html) |
 | 2026-01-01 | Regular Minijob limit | €603 gross/month | official | [Source](https://www.arbeitsagentur.de/datei/weisung-202604002_ba056519.pdf) |
-| 2027-01-01 | EU Blue Card (regular) | €53,100 gross/year | calculated: 50% of the annual pension ceiling (§18g AufenthG) | [Source](https://www.bundesrat.de/SharedDocs/beratungsvorgaenge/2026/0501-0600/0576-26.html) |
-| 2027-01-01 | EU Blue Card (lower threshold) | €48,108.60 gross/year | calculated: 45.3% of the annual pension ceiling (§18g AufenthG) | [Source](https://www.bundesrat.de/SharedDocs/beratungsvorgaenge/2026/0501-0600/0576-26.html) |
-| 2027-01-01 | §6 BeschV (including IT without a formal qualification) | €47,790 gross/year | calculated: 45% of the annual pension ceiling (§6 BeschV) | [Source](https://www.bundesrat.de/SharedDocs/beratungsvorgaenge/2026/0501-0600/0576-26.html) |
-| 2027-01-01 | First skilled-worker title, age 45+ (salary route) | €58,410 gross/year | calculated: 55% of the annual pension ceiling (§18 AufenthG) | [Source](https://www.bundesrat.de/SharedDocs/beratungsvorgaenge/2026/0501-0600/0576-26.html) |
+| 2027-01-01 | EU Blue Card (regular) | €53,100 gross/year | official | [Source](https://belgrad.diplo.de/rs-de/service/05-visaeinreise/2570624-2570624) |
+| 2027-01-01 | EU Blue Card (lower threshold) | €48,108.60 gross/year | official | [Source](https://belgrad.diplo.de/rs-de/service/05-visaeinreise/2570624-2570624) |
+| 2027-01-01 | §6 BeschV (including IT without a formal qualification) | €47,790 gross/year | official | [Source](https://belgrad.diplo.de/rs-de/service/05-visaeinreise/2570624-2570624) |
+| 2027-01-01 | First skilled-worker title, age 45+ (salary route) | €58,410 gross/year | official | [Source](https://belgrad.diplo.de/rs-de/service/05-visaeinreise/2570624-2570624) |
 | 2027-01-01 | Statutory minimum wage | €14.60 gross/hour | official | [Source](https://www.gesetze-im-internet.de/milov5/__1.html) |
 | 2027-01-01 | Regular Minijob limit | €633 gross/month | official | [Source](https://www.arbeitsagentur.de/vor-ort/stralsund/unternehmen/arbeitgebernews/der-mindestlohn-steigt) |

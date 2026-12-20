@@ -1,4 +1,5 @@
 import contextlib
+import csv
 import io
 import json
 import sys
@@ -189,6 +190,32 @@ class SourceParsingTests(unittest.TestCase):
         self.assertTrue(all(job.get("description") for job in jobs[:10]))
         self.assertTrue(all(job.get("description") is None for job in jobs[10:]))
 
+    def test_daily_berlin_jobs_hydration_reanalyzes_full_details_with_title(self):
+        title = "Software Engineer – German B2"
+        item = {"id": 123, "title": title, "company": "Example", "source": "ats",
+                "url": "https://example.test/123"}
+        detail = {"description": "<p>We offer visa sponsorship.</p>"}
+        with patch.object(search, "request_json", side_effect=[fixture_json("dbj_status.json"),
+                                                               {"jobs": [item]}, detail]):
+            result = run_search({"what": "Engineer", "sources": "dailyberlinjobs",
+                                 "with_description": True, "german_level": "b2"})
+        job = result["jobs"][0]
+        self.assertEqual(job["german_level"], "B2")
+        self.assertEqual(job["german_fit"], "meets")
+        self.assertEqual(job["german_evidence"], [title])
+        self.assertEqual(job["visa_sponsorship"], "supported")
+        self.assertEqual(job["visa_sponsorship_evidence"], ["We offer visa sponsorship."])
+
+    def test_linkedin_hydration_keeps_evidence_from_detail_analysis(self):
+        card = {"id": "456", "title": "Engineer", "company": "Example", "url": "https://example.test/456"}
+        signals = {"german_required": "required", "german_level": "C1", "german_evidence": ["German C1."],
+                   "visa_sponsorship": "unavailable", "visa_sponsorship_evidence": ["No visa sponsorship."]}
+        detail = {"description": "Engineering team", "analysis": signals}
+        with patch("linkedin.search_jobs_with_errors", return_value=([card], [])), \
+                patch("linkedin.fetch_job_detail", return_value=detail):
+            result = run_search({"what": "Engineer", "sources": "linkedin", "with_description": True})
+        self.assertEqual({key: result["jobs"][0][key] for key in signals}, signals)
+
     def test_daily_berlin_jobs_remote_option_maps_to_remote_work_mode(self):
         args = Namespace(
             dbj_skipped=False, dbj_status_error=None, dbj_status_payload=fixture_json("dbj_status.json"),
@@ -239,6 +266,49 @@ class SourceParsingTests(unittest.TestCase):
         self.assertEqual(preferred_dbj["role"], "Backend")
         linkedin["description"] = "A real posting description."
         self.assertEqual(deduplicate_jobs([dbj, linkedin])[0]["description"], "A real posting description.")
+
+    def test_cross_source_dedup_handles_company_city_and_terminal_workload_variants(self):
+        title = "Software Engineer .NET (Full-Stack)"
+        jobs = [
+            make_job("linkedin", title, "Example Werk Deutschland", "Berlin, Berlin, Germany",
+                     "https://jobs.example.test/1"),
+            make_job("ba", title + ", 80-100%", "Example Werk AG", "Berlin, 10707",
+                     "https://jobs.example.test/2"),
+            make_job("ats", title, "Example Werk", "Berlin", "https://jobs.example.test/3"),
+        ]
+        self.assertEqual(len({dedup_key(job)[1] for job in jobs}), 3)
+        self.assertEqual(len(deduplicate_jobs(jobs)), 1)
+        variant = {**jobs[1], "company": "Example Werk GmbH", "location": "10707 Berlin",
+                   "title": title + " (80–100%)"}
+        self.assertEqual(len(deduplicate_jobs([variant, jobs[0]])), 1)
+
+    def test_cross_source_dedup_requires_complete_unambiguous_identity(self):
+        first = make_job("ats", "Software Engineer", "Example Werk", "Berlin", "https://jobs.example.test/a")
+        other = {**first, "url": "https://jobs.example.test/b", "source": "ba", "company": "Example Werk AG"}
+        for changes in (
+            {"location": "Hamburg"}, {"location": "Berlin, Hamburg"}, {"company": "Other Werk"},
+            {"title": "Senior Software Engineer"}, {"title": "Software Engineer, 80-100% remote"},
+            {"title": "Software Engineer, 100%"}, {"source": "ats"},
+        ):
+            with self.subTest(changes=changes):
+                self.assertEqual(len(deduplicate_jobs([first, {**other, **changes}])), 2)
+        for field in ("source", "company", "title", "location"):
+            with self.subTest(missing=field):
+                self.assertEqual(len(deduplicate_jobs([{**first, field: ""}, {**other, field: ""}])), 2)
+        self.assertEqual(len(deduplicate_jobs([{**first, "title": "C++ Engineer"},
+                                               {**other, "title": "C# Engineer"}])), 2)
+
+    def test_cross_source_dedup_does_not_bridge_distinct_ranges_or_same_source_postings(self):
+        base = make_job("ats", "Engineer", "Example Werk", "Berlin", "https://jobs.example.test/a")
+        part = {**base, "url": "https://jobs.example.test/b", "source": "ba", "title": "Engineer, 50-70%"}
+        full = {**base, "url": "https://jobs.example.test/c", "source": "linkedin", "title": "Engineer, 80-100%"}
+        self.assertEqual(len(deduplicate_jobs([part, full])), 2)
+        self.assertEqual(len(deduplicate_jobs([part, base, full])), 3)
+        same_source = {**base, "url": "https://jobs.example.test/d"}
+        self.assertEqual(len(deduplicate_jobs([base, same_source])), 2)
+        self.assertEqual(len(deduplicate_jobs([part, base, same_source])), 2)
+        tracked = {**base, "url": base["url"] + "?utm_source=board", "title": "Updated engineer"}
+        self.assertEqual(len(deduplicate_jobs([base, tracked])), 1)
 
     def test_ats_partial_company_failure_is_reported_without_failing_source(self):
         companies = [
@@ -375,7 +445,7 @@ class SourceParsingTests(unittest.TestCase):
         }, company)
         self.assertEqual(smart[0]["location"], "Berlin, Germany")
         self.assertEqual(smart[0]["employment_type"], "Full-time")
-        self.assertEqual(smart[0]["german_required"], "not_required")
+        self.assertEqual(smart[0]["german_required"], "unknown")
 
         recruitee = parse_recruitee({
             "offers": [{
@@ -446,6 +516,7 @@ class SourceParsingTests(unittest.TestCase):
         jobs = parse_freehire(payload, include_description=True)
         self.assertEqual(len(jobs), 1)
         self.assertEqual(jobs[0]["source"], "freehire")
+        self.assertEqual(jobs[0]["url"], payload["data"][0]["url"])
         self.assertEqual(jobs[0]["id"], "software-engineer-157-musarubra-software-india-private-limited-tg5erlfn")
         self.assertEqual(jobs[0]["remote"], False)
         self.assertIsNone(jobs[0]["salary"])
@@ -455,6 +526,40 @@ class SourceParsingTests(unittest.TestCase):
             freehire_salary({"salary_min": 90000, "salary_max": 120000, "salary_currency": "EUR", "salary_period": "year"}),
             "EUR 90000–120000/year",
         )
+
+    def test_freehire_prefers_direct_link_then_labels_matched_redirect(self):
+        redirect = "https://freehire.me/api/v1/go/engineer-123?src=web"
+        item = {"title": "Engineer", "public_slug": "engineer-123", "apply_url": redirect}
+        direct = "https://jobs.example.test/engineer"
+        job = parse_freehire({"data": [{**item, "url": direct}]})[0]
+        self.assertEqual((job["url"], job["link_type"]), (direct, "direct"))
+        for url in (None, "", "/job", "javascript:void(0)", "https://user:pass@jobs.example.test/",
+                    "https://[", "https://127.0.0.1/", "https://jobs.example.test:bad/"):
+            with self.subTest(url=url):
+                job = parse_freehire({"data": [{**item, "url": url}]})[0]
+                self.assertEqual((job["url"], job["link_type"]), (redirect, "freehire_redirect"))
+                self.assertIn("freehire (redirect)", search.format_markdown([job], {}))
+
+    def test_freehire_rejects_unmatched_or_malformed_redirects_with_partial_warning(self):
+        redirect = "https://freehire.me/api/v1/go/engineer-123?src=web"
+        item = {"title": "Engineer", "public_slug": "engineer-123"}
+        invalid = [
+            {**item, "apply_url": url} for url in (
+                None, redirect.replace("https:", "http:"), redirect.replace("://", "://user@"),
+                redirect.replace(".me", ".me.example.test"), redirect.replace(".me", ".me:443"),
+                redirect.replace("go/", "other/"), redirect.replace("123", "124"),
+                redirect + "&next=other", redirect + "#fragment", redirect.split("?")[0],
+            )
+        ]
+        for slug in ("", "..", "x%2Fy", "x/../y", "x?other", "x\n"):
+            invalid.append({"public_slug": slug, "apply_url": redirect.replace("engineer-123", slug)})
+        rows = invalid + [{**item, "apply_url": redirect}]
+        with patch.object(search, "request_json", return_value={"data": rows}):
+            result = run_search({"what": "Engineer", "sources": "freehire", "max_pages": 1})
+        self.assertEqual([job["url"] for job in result["jobs"]], [redirect])
+        status = result["meta"]["sources"]["freehire"]
+        self.assertTrue(status["ok"])
+        self.assertIn("skipped {}".format(len(invalid)), status["partial_errors"][0])
 
     def test_seen_file_marks_urls_and_identities_once(self):
         import tempfile
@@ -531,7 +636,8 @@ class CitySearchTests(unittest.TestCase):
         self.assertEqual(hybrid["employment_type"], "full-time")
         self.assertEqual(hybrid["salary"], "EUR 70000–90000/year")
         self.assertEqual(hybrid["skills"], ["python", "postgresql", "aws"])
-        self.assertIs(hybrid["visa_sponsorship"], True)
+        self.assertIs(hybrid["eurojobs_visa_sponsorship"], True)
+        self.assertEqual(hybrid["visa_sponsorship"], "unknown")
         self.assertNotIn("description", hybrid)
         self.assertIs(remote["remote"], True)
         self.assertEqual(remote["posted"], "2026-11-18")
@@ -636,11 +742,44 @@ class CitySearchTests(unittest.TestCase):
         self.assertTrue(all("skipped item" in error for error in errors))
 
     def eurojobs_search(self, payload, details, **params):
-        values = {"what": "engineer", "where": "Berlin", "days": 30, "sources": "eurojobs", "limit": 5}
+        values = {"what": "engineer", "where": "Berlin", "days": 0, "sources": "eurojobs", "limit": 5}
         values.update(params)
         with patch.object(search.time, "sleep"), \
                 patch.object(search, "request_json", side_effect=[payload] + details) as request:
             return search.run_search(values), request
+
+    def test_eurojobs_checks_only_unseen_page_before_recording_survivors(self):
+        payload = fixture_json("eurojobs.json")
+        first = dict(payload["data"][0], description_snippet="No German required.")
+        second = dict(first, id=900002, company_name="Fictional Two", url="https://eurojobs.ai/jobs/second")
+        third = dict(first, id=900003, company_name="Fictional Three", url="https://eurojobs.ai/jobs/third")
+        payload["data"] = [first, second, third]
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "seen.json"
+            params = dict(limit=1, seen_file=str(path), no_german_required=True)
+            initial, _ = self.eurojobs_search(payload, [], **params)
+            self.assertEqual([job["id"] for job in initial["jobs"]], ["900001"])
+            previous = path.read_bytes()
+            detail = {"data": {"description_html": "German B2 is required."}}
+            result, request = self.eurojobs_search(payload, [detail], only_new=True, with_description=True, **params)
+            self.assertEqual(request.call_count, 2)
+            self.assertTrue(request.call_args.args[0].endswith("/jobs/900002"))
+            self.assertEqual(result["jobs"], [])
+            self.assertEqual(path.read_bytes(), previous)
+
+    def test_eurojobs_detail_refreshes_fit_sponsorship_and_pay(self):
+        payload = fixture_json("eurojobs.json")
+        payload["data"] = [dict(payload["data"][0], description_snippet="Salary: 70,000 EUR gross per year.")]
+        text = "German B2 required. No visa sponsorship. Salary: 52,000 EUR gross per year."
+        details = [{"data": {"description_html": text}}]
+        result, _ = self.eurojobs_search(payload, details, with_description=True, german_level="B1")
+        job = result["jobs"][0]
+        self.assertEqual(job["german_fit"], "below")
+        self.assertEqual(job["visa_sponsorship"], "unavailable")
+        self.assertEqual(job["visa_sponsorship_evidence"], ["No visa sponsorship."])
+        self.assertEqual(job["annual_gross_min"], 52000)
+        filtered, _ = self.eurojobs_search(payload, details, with_description=True, min_salary=60000)
+        self.assertEqual(filtered["jobs"], [])
 
     def test_eurojobs_rejects_bare_and_dot_segment_urls_end_to_end(self):
         payload = fixture_json("eurojobs.json")
@@ -703,7 +842,7 @@ class CitySearchTests(unittest.TestCase):
         payload["meta"]["total"] = 10
         detail = {"data": {"description_html": "<p>We build fictional APIs. English is our working language.</p>"}}
         params = {
-            "what": "engineer", "where": "Berlin", "days": 30, "sources": "eurojobs",
+            "what": "engineer", "where": "Berlin", "days": 0, "sources": "eurojobs",
             "limit": 1, "with_description": True,
         }
         with patch.object(search, "request_json", side_effect=[payload, detail]) as request:
@@ -797,6 +936,61 @@ class CitySearchTests(unittest.TestCase):
 
 
 class SearchFilterTests(unittest.TestCase):
+    def test_duplicate_can_supply_missing_pay_without_changing_winner(self):
+        first = make_job("dailyberlinjobs", "Engineer", "Example", "Berlin", "https://example.test/a")
+        second = make_job("ats", "Engineer", "Example", "Berlin", "https://example.test/b",
+                          description="Salary: 60,000 EUR gross per year.")
+        job, = deduplicate_jobs([first, second])
+        self.assertEqual(job["source"], "dailyberlinjobs")
+        self.assertEqual(job["annual_gross_min"], 60000)
+        self.assertEqual(job["salary"], second["salary"])
+
+    def test_cli_german_level_annotates_without_filtering_and_exports_signals(self):
+        title = "Engineer – German C1"
+        jobs = [
+            make_job("ba", title, "Example", "Berlin", "https://example.test/1"),
+            make_job("ba", "Engineer", "Other", "Berlin", "https://example.test/2",
+                     description="We offer visa sponsorship."),
+        ]
+
+        def run_cli(output_format):
+            args = ["search.py", "--what", "Engineer", "--sources", "ba", "--german-level", "b1",
+                    "--format", output_format]
+            out = io.StringIO()
+            with patch.dict(SOURCE_FETCHERS, {"ba": lambda _: (jobs, [])}), patch("sys.argv", args), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(search.main(), 0)
+            return out.getvalue()
+
+        result = json.loads(run_cli("json"))
+        self.assertEqual(result["meta"]["query"]["german_level"], "B1")
+        below, unknown = result["jobs"]
+        self.assertEqual((below["german_level"], below["german_fit"]), ("C1", "below"))
+        self.assertEqual(below["german_evidence"], [title])
+        self.assertEqual(below["visa_sponsorship"], "unknown")
+        self.assertEqual(below["visa_sponsorship_evidence"], [])
+        self.assertIsNone(unknown["german_level"])
+        self.assertEqual(unknown["german_fit"], "unknown")
+        self.assertEqual(unknown["german_evidence"], [])
+        self.assertEqual(unknown["visa_sponsorship_evidence"], ["We offer visa sponsorship."])
+        self.assertNotIn("description", unknown)
+        rows = list(csv.DictReader(io.StringIO(run_cli("csv"))))
+        self.assertEqual(rows[0]["german_fit"], "below")
+        self.assertEqual(rows[1]["visa_sponsorship"], "supported")
+        markdown = run_cli("md")
+        self.assertIn("| German fit | Visa sponsorship |", markdown)
+        self.assertIn("| below | unknown |", markdown)
+        self.assertIn("| unknown | supported |", markdown)
+
+    def test_german_level_is_optional_and_validated_before_search(self):
+        params = {"what": "Engineer", "sources": "ba", "days": 0}
+        with patch.object(search, "request_json", return_value=fixture_json("ba_v6.json")) as request:
+            with self.assertRaisesRegex(ValueError, "--german-level"):
+                run_search({**params, "german_level": "fluent"})
+            request.assert_not_called()
+            job = run_search(params)["jobs"][0]
+        self.assertNotIn("german_fit", job)
+
     def test_cli_requires_disclosed_salary_and_explicit_no_german_requirement(self):
         def posting(name, description):
             return search.make_job("ats", "Recruiter", name, "Berlin",

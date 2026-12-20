@@ -20,6 +20,8 @@ Bei der Jobsuche in Deutschland gelten Regeln, die nirgends aufgeschrieben sind:
 Dieser Skill gibt deinem KI-Agenten dieses Wissen sowie Live-Jobdaten und Tools, die ihm die
 Routinearbeit abnehmen. Er ist kostenlos und Open Source und benötigt keine API-Schlüssel.
 
+**Schwester-Skill:** Du ziehst nach Berlin? Schau dir auch [Berlin Apartment Search](https://github.com/umutyesildal/berlin-apartment-search) an — Betrugs- und Mietprüfungen für Berliner Wohnungen.
+
 ## Schnellstart
 
 **Claude Code**
@@ -128,11 +130,23 @@ Andere Agenten nutzen denselben Skill im normalen Chat. Beispiele für Prompts:
 | freehire.me | Optionale Quelle für Tech-Stellen |
 | [EuroJobs.ai](https://eurojobs.ai/docs/api) | Optionale Quelle für Tech-Stellen: IT-Jobs in Deutschland und Europa direkt aus den Karriereseiten der Arbeitgeber (öffentliche API ohne Schlüssel; Treffer verlinken auf eurojobs.ai) |
 
-## Datenschutz und Sicherheit
+## Suchfilter
 
 Für die CLI-Suche gibt es `--salary-disclosed` (Gehalt mit Betrag), `--no-german-required`
 (Deutsch ausdrücklich nicht erforderlich, nicht unbekannt) und `--hide-tracked` (bereits
 beworbene oder abgelehnte Stellen aus der lokalen Bewerbungsübersicht ausblenden).
+
+So vergleichst du dein Deutschniveau und deine Gehaltsuntergrenze, ohne Stellen ohne Gehaltsangabe zu verlieren:
+
+```bash
+python3 skills/berlin-job-search/scripts/search.py --what "Software Engineer" --where Berlin \
+  --sources arbeitnow,freehire --with-description --german-level B1 \
+  --min-salary 55000 --include-unknown-salary --stats
+```
+
+Die Suche vergleicht ausdrücklich genannte GER-Stufen, ohne nach Sprachniveau zu filtern. Für die Gehaltsgrenze zählt das untere Ende des bestätigten Bruttojahresgehalts in Euro. Prüfe die Zitate zum Visumsponsoring in der JSON-Ausgabe; Umzugshilfe allein reicht nicht. Die Statistik bezieht sich nur auf die angezeigten Stellen.
+
+## Datenschutz und Sicherheit
 
 - Datenschutzerklärung: [PRIVACY.md](PRIVACY.md).
 - Bei lokaler Nutzung werden dein CV, dein Profil und dein Tracker auf deinem Rechner in `job-search/` gespeichert. Innerhalb eines Git-Repositories erhält dieser Ordner eine eigene `.gitignore`, sodass `git add .` ihn nicht hinzufügt. Bereits committete Dateien werden gemeldet, aber nicht verändert. Wenn du diese Angaben mit einem Online-Assistenten teilst, verarbeitet dessen Anbieter sie nach seiner eigenen Datenschutzerklärung.

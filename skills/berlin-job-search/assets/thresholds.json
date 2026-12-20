@@ -68,9 +68,8 @@
     "unit": "gross/year",
     "amount": 53100,
     "effective_from": "2027-01-01",
-    "status": "calculated",
-    "source_url": "https://www.bundesrat.de/SharedDocs/beratungsvorgaenge/2026/0501-0600/0576-26.html",
-    "basis": "50% of the annual pension ceiling (§18g AufenthG)"
+    "status": "official",
+    "source_url": "https://belgrad.diplo.de/rs-de/service/05-visaeinreise/2570624-2570624"
   },
   {
     "key": "blue_card_shortage_or_graduate",
@@ -78,9 +77,8 @@
     "unit": "gross/year",
     "amount": 48108.6,
     "effective_from": "2027-01-01",
-    "status": "calculated",
-    "source_url": "https://www.bundesrat.de/SharedDocs/beratungsvorgaenge/2026/0501-0600/0576-26.html",
-    "basis": "45.3% of the annual pension ceiling (§18g AufenthG)"
+    "status": "official",
+    "source_url": "https://belgrad.diplo.de/rs-de/service/05-visaeinreise/2570624-2570624"
   },
   {
     "key": "it_specialist_no_degree_6_beschv",
@@ -88,9 +86,8 @@
     "unit": "gross/year",
     "amount": 47790,
     "effective_from": "2027-01-01",
-    "status": "calculated",
-    "source_url": "https://www.bundesrat.de/SharedDocs/beratungsvorgaenge/2026/0501-0600/0576-26.html",
-    "basis": "45% of the annual pension ceiling (§6 BeschV)"
+    "status": "official",
+    "source_url": "https://belgrad.diplo.de/rs-de/service/05-visaeinreise/2570624-2570624"
   },
   {
     "key": "age_45_plus_min",
@@ -98,9 +95,8 @@
     "unit": "gross/year",
     "amount": 58410,
     "effective_from": "2027-01-01",
-    "status": "calculated",
-    "source_url": "https://www.bundesrat.de/SharedDocs/beratungsvorgaenge/2026/0501-0600/0576-26.html",
-    "basis": "55% of the annual pension ceiling (§18 AufenthG)"
+    "status": "official",
+    "source_url": "https://belgrad.diplo.de/rs-de/service/05-visaeinreise/2570624-2570624"
   },
   {
     "key": "minimum_wage",

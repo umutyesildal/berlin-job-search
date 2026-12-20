@@ -30,9 +30,9 @@ Sources: [BA/ZAV Blue Card (2026)](https://www.arbeitsagentur.de/vor-ort/zav/wor
 
 The §6 salary value is 45% of the annual pension-insurance assessment ceiling; the collective-agreement exception is in §6(1) BeschV. Confirm current rules with the relevant mission and BA/ZAV, not search snippets.
 
-### 2027 planning figures (calculated, not current)
+### Official salary thresholds effective 1 January 2027
 
-The Bundesrat [approved](https://www.bundesrat.de/SharedDocs/beratungsvorgaenge/2026/0501-0600/0576-26.html) the 2027 social-insurance assessment figures on 20 November 2026. The planning rows in the [dated threshold table](thresholds.md) use the approved annual pension-insurance ceiling of €106,200 and the formulas in [§18g AufenthG](https://www.gesetze-im-internet.de/aufenthg_2004/__18g.html), [§6 BeschV](https://www.gesetze-im-internet.de/beschv_2013/__6.html) and [§18 AufenthG](https://www.gesetze-im-internet.de/aufenthg_2004/__18.html). As of 22 November 2026, the official 2027 Blue Card notice in the *Bundesanzeiger* and BA/ZAV's 2027 guidance were still pending. The analyzer compares only official, effective values for the reference year, never planning figures.
+The [Federal Foreign Office notice dated 8 December 2026](https://belgrad.diplo.de/rs-de/service/05-visaeinreise/2570624-2570624) confirms both Blue Card thresholds, the §6 BeschV threshold and the age 45+ salary threshold in the [dated threshold table](thresholds.md). The analyzer uses only official thresholds in effect on the reference date for that year.
 
 ## Common routes
 
