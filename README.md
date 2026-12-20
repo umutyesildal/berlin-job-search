@@ -139,10 +139,24 @@ Other agents use the same skill in plain chat. Some example prompts:
 | StepStone, Indeed, XING, hiring.cafe | Ready-made search links and browser recipes |
 | freehire.me | Optional tech source |
 
-## Privacy and safety
+## Search filters
 
 Narrow a CLI search with `--salary-disclosed` (numeric pay), `--no-german-required` (explicitly
 not required, not unknown), and `--hide-tracked` (already applied to or rejected in your local tracker).
+
+Compare your German level and pay floor without losing jobs that omit salary:
+
+```bash
+python3 skills/berlin-job-search/scripts/search.py --what "Software Engineer" --where Berlin \
+  --sources arbeitnow,freehire --with-description --german-level B1 \
+  --min-salary 55000 --include-unknown-salary --stats
+```
+
+The search compares explicit CEFR requirements without filtering by language level. The pay
+floor uses the lower end of confirmed gross annual EUR pay. Check the quoted sponsorship
+evidence in JSON; relocation alone is not sponsorship. Counts describe the returned sample only.
+
+## Privacy and safety
 
 - Privacy policy: [PRIVACY.md](PRIVACY.md).
 - When you work locally, your CV, profile and tracker are stored on your machine in `job-search/`. Inside a Git repository, that folder gets its own `.gitignore`, so `git add .` won't pick it up. Files committed earlier are flagged, not changed. If you share these details with a hosted assistant, its provider processes them under its own privacy policy.

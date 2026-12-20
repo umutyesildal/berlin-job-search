@@ -129,11 +129,23 @@ Andere Agenten nutzen denselben Skill im normalen Chat. Beispiele für Prompts:
 | StepStone, Indeed, XING, hiring.cafe | Fertige Suchlinks und Browser-Anleitungen |
 | freehire.me | Optionale Quelle für Tech-Stellen |
 
-## Datenschutz und Sicherheit
+## Suchfilter
 
 Für die CLI-Suche gibt es `--salary-disclosed` (Gehalt mit Betrag), `--no-german-required`
 (Deutsch ausdrücklich nicht erforderlich, nicht unbekannt) und `--hide-tracked` (bereits
 beworbene oder abgelehnte Stellen aus der lokalen Bewerbungsübersicht ausblenden).
+
+So vergleichst du dein Deutschniveau und deine Gehaltsuntergrenze, ohne Stellen ohne Gehaltsangabe zu verlieren:
+
+```bash
+python3 skills/berlin-job-search/scripts/search.py --what "Software Engineer" --where Berlin \
+  --sources arbeitnow,freehire --with-description --german-level B1 \
+  --min-salary 55000 --include-unknown-salary --stats
+```
+
+Die Suche vergleicht ausdrücklich genannte GER-Stufen, ohne nach Sprachniveau zu filtern. Für die Gehaltsgrenze zählt das untere Ende des bestätigten Bruttojahresgehalts in Euro. Prüfe die Zitate zum Visumsponsoring in der JSON-Ausgabe; Umzugshilfe allein reicht nicht. Die Statistik bezieht sich nur auf die angezeigten Stellen.
+
+## Datenschutz und Sicherheit
 
 - Datenschutzerklärung: [PRIVACY.md](PRIVACY.md).
 - Bei lokaler Nutzung werden dein CV, dein Profil und dein Tracker auf deinem Rechner in `job-search/` gespeichert. Innerhalb eines Git-Repositories erhält dieser Ordner eine eigene `.gitignore`, sodass `git add .` ihn nicht hinzufügt. Bereits committete Dateien werden gemeldet, aber nicht verändert. Wenn du diese Angaben mit einem Online-Assistenten teilst, verarbeitet dessen Anbieter sie nach seiner eigenen Datenschutzerklärung.

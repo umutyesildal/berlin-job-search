@@ -27,6 +27,7 @@ from _common import (
     normalize_identity as normalized_key,
     plain,
     protect_if_inside_data_dir,
+    public_url,
     request_bytes,
     request_json,
     salary_text,
@@ -34,7 +35,7 @@ from _common import (
     warn_data_dir_protection,
     write_output,
 )
-from analyze_jd import analyze, employment_type_from_title
+from analyze_jd import CEFR_LEVELS, analyze, employment_type_from_title, german_fit
 from tracker import APPLIED_STATUSES, read_rows, tracker_path
 
 DEFAULT_COMPANIES = Path(__file__).resolve().parent.parent / "assets" / "companies.json"
@@ -58,6 +59,19 @@ def merge_integrity(*results):
             "issues": [issue for result in findings for issue in result.get("issues", [])]}
 
 
+def posting_signals(analysis: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "ad_language": analysis.get("ad_language", "unknown"),
+        "german_required": analysis.get("german_required", "unknown"),
+        "inferred": analysis.get("inferred", False),
+        "german_level": analysis.get("german_level"),
+        "german_evidence": analysis.get("german_evidence", []),
+        "visa_sponsorship": analysis.get("visa_sponsorship", "unknown"),
+        "visa_sponsorship_evidence": analysis.get("visa_sponsorship_evidence", []),
+        "annual_gross_min": analysis.get("annual_gross_min"),
+    }
+
+
 def make_job(
     source: str, title: Any, company: Any, location: Any, url: Any, posted: Any = None,
     remote: Any = None, employment_type: Any = None, salary: Any = None,
@@ -66,7 +80,7 @@ def make_job(
     title_text = plain(title)
     raw_description = str(description or "")
     text = plain(raw_description)
-    analysis = analyze(raw_description) if raw_description else {}
+    analysis = analyze(raw_description, title=title_text)
     record = {
         "id": str(job_id or url or "{}|{}|{}".format(source, company, title)),
         "source": source,
@@ -78,10 +92,11 @@ def make_job(
         "posted": iso_date(posted),
         "employment_type": employment_type_from_title(title_text) or plain(employment_type) or None,
         "salary": salary_text(salary) or (analysis.get("salary") or {}).get("raw"),
-        "ad_language": analysis.get("ad_language", "unknown"),
-        "german_required": analysis.get("german_required", "unknown"),
+        **posting_signals(analysis),
         "integrity": analysis.get("integrity", {"ok": True, "issues": []}),
     }
+    if record["annual_gross_min"] is None and isinstance(salary, str) and record["salary"]:
+        record["annual_gross_min"] = analyze(salary).get("annual_gross_min")
     if include_description:
         record["description"] = text[:4000]
     return record
@@ -395,8 +410,38 @@ def tracker_match_keys(job: dict[str, Any]) -> set[tuple[str, str]]:
     return keys
 
 
+def cross_source_key(job: dict[str, Any]) -> tuple[str, str]:
+    """Match complete posting identities, without broadening persisted seen/tracker keys."""
+    company = re.sub(
+        r"(?:\s+(?:deutschland|gmbh(?:\s*&\s*co\.?\s+kg)?|ag|se|kg|ug))+$",
+        "", (job.get("company") or "").strip().casefold(),
+    )
+    cities = set()
+    for part in re.split(r"[,/|]", job.get("location") or ""):
+        city = normalized_key(re.sub(r"\b[0-9]{5}\b", "", part))
+        if city and city not in {"de", "germany", "deutschland"}:
+            cities.add(city)
+    if len(cities) != 1 or "remote" in cities:
+        return "", ""
+
+    title = (job.get("title") or "").strip()
+    workload = ""
+    match = re.search(r"[,\s]\s*\(?([1-9][0-9]?)\s*%?\s*[-–—]\s*([1-9][0-9]?|100)\s*%\)?$", title)
+    if match and int(match[1]) < int(match[2]):
+        title = title[:match.start()]
+        workload = "{}-{}".format(*match.groups())
+    # The persisted identity folds punctuation, but C, C++ and C# are different roles.
+    title = title.replace("+", " plus ").replace("#", " sharp ")
+    identity = (normalized_key(company), normalized_key(title), cities.pop())
+    if not job.get("source") or not all(identity):
+        return "", ""
+    return "|".join(identity), workload
+
+
 def deduplicate_jobs(jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     parents = list(range(len(jobs)))
+    sources = [{job.get("source")} for job in jobs]
+    workloads: list[set[str]] = [set() for _ in jobs]
 
     def find(index: int) -> int:
         while parents[index] != index:
@@ -408,17 +453,37 @@ def deduplicate_jobs(jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         left_root, right_root = find(left), find(right)
         if left_root != right_root:
             parents[right_root] = left_root
+            sources[left_root].update(sources[right_root])
+            workloads[left_root].update(workloads[right_root])
 
-    key_owner: dict[tuple[str, str], int] = {}
+    # URL matches take precedence. Group-level checks prevent a third source
+    # with an unspecified workload from bridging two different postings.
+    url_owner: dict[str, int] = {}
+    candidates: dict[str, list[int]] = {}
     for index, job in enumerate(jobs):
-        url_key, identity_key = dedup_key(job)
-        keys = ([("url", url_key)] if url_key else []) + [("identity", identity_key)]
-        for key in keys:
-            owner = key_owner.get(key)
-            if owner is None:
-                key_owner[key] = index
-            else:
-                union(index, owner)
+        identity, workload = cross_source_key(job)
+        if identity:
+            candidates.setdefault(identity, []).append(index)
+        if workload:
+            workloads[index].add(workload)
+        url = canonical_url(job.get("url") or "")
+        if url:
+            union(url_owner.setdefault(url, index), index)
+
+    for indexes in candidates.values():
+        roots = {find(index) for index in indexes}
+        if len(roots) < 2:
+            continue
+        known_ranges = set().union(*(workloads[root] for root in roots))
+        owners: dict[str, int] = {}
+        for index in indexes:
+            root = find(index)
+            if len(workloads[root]) > 1:
+                continue
+            bucket = next(iter(workloads[root]), "") if len(known_ranges) > 1 else ""
+            owner = owners.setdefault(bucket, root)
+            if sources[owner].isdisjoint(sources[root]):
+                union(owner, root)
 
     groups: dict[int, list[int]] = {}
     for index in range(len(jobs)):
@@ -502,6 +567,10 @@ def filter_jobs(jobs: list[dict[str, Any]], args: argparse.Namespace) -> list[di
             continue
         if getattr(args, "salary_disclosed", False) and not job.get("salary"):
             continue
+        if getattr(args, "min_salary", None) is not None:
+            gross = job.get("annual_gross_min")
+            if (gross is None and not args.include_unknown_salary) or (gross is not None and gross < args.min_salary):
+                continue
         if cutoff and job.get("posted") and job.get("source") != "dailyberlinjobs":
             try:
                 if dt.date.fromisoformat(job["posted"]) < cutoff:
@@ -602,20 +671,47 @@ def freehire_salary(enrichment: dict[str, Any]) -> Optional[str]:
     return "{}{}{}".format("{} ".format(currency) if currency else "", value, "/{}".format(period) if period else "")
 
 
+def freehire_link(item: dict[str, Any]) -> tuple[Optional[str], Optional[str]]:
+    direct = item.get("url")
+    if isinstance(direct, str):
+        try:
+            parsed = public_url(direct)
+        except ValueError:
+            pass
+        else:
+            host = (parsed.hostname or "").rstrip(".")
+            if (("." in host or ":" in host) and not host.endswith(".localhost")
+                    and not parsed.path.startswith("/api/v1/go/")):
+                return direct, "direct"
+
+    # Only accept an actual returned redirect, not one guessed from a slug.
+    slug = item.get("public_slug")
+    if isinstance(slug, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", slug):
+        expected = "https://freehire.me/api/v1/go/{}?src=web".format(slug)
+        if expected in (item.get("apply_url"), direct):
+            return expected, "freehire_redirect"
+    return None, None
+
+
 def parse_freehire(payload: dict[str, Any], include_description: bool = False) -> list[dict[str, Any]]:
     jobs = []
     for item in payload.get("data") or []:
+        url, link_type = freehire_link(item)
+        if not url:
+            continue
         enrichment = item.get("enrichment") or {}
         description = item.get("description") or None
         mode = str(item.get("work_mode") or "").casefold()
         remote = True if mode == "remote" else False if mode in {"hybrid", "onsite", "on-site"} else None
-        jobs.append(make_job(
+        job = make_job(
             "freehire", item.get("title"), item.get("company"), item.get("location"),
-            item.get("url"), item.get("posted_at") or item.get("created_at"), remote,
+            url, item.get("posted_at") or item.get("created_at"), remote,
             enrichment.get("employment_type"), freehire_salary(enrichment),
             description, include_description=include_description,
             job_id=item.get("public_slug"),
-        ))
+        )
+        job["link_type"] = link_type
+        jobs.append(job)
     return jobs
 
 
@@ -735,11 +831,11 @@ def fetch_dailyberlinjobs(
                         detail = request_json(str(detail_url))
                         raw_description = detail.get("description")
                         if isinstance(raw_description, str) and raw_description.strip():
-                            analysis = analyze(raw_description)
+                            analysis = analyze(raw_description, title=job["title"] or plain(detail.get("title")))
                             job["description"] = plain(raw_description)[:4000]
                             job["integrity"] = merge_integrity(job.get("integrity"), analysis.get("integrity"))
-                            job["ad_language"] = analysis["ad_language"]
-                            job["german_required"] = analysis["german_required"]
+                            job.update(posting_signals(analysis))
+                            job["salary"] = (analysis.get("salary") or {}).get("raw") or job.get("salary")
                             job["employment_type"] = plain(detail.get("employment_type")) or None
                         else:
                             job["description"] = None
@@ -793,6 +889,9 @@ def fetch_freehire(args: argparse.Namespace) -> tuple[list[dict[str, Any]], list
                 break
             rows = payload.get("data") or []
             page_jobs = parse_freehire(payload, include_description)
+            skipped = len(rows) - len(page_jobs)
+            if skipped:
+                errors.append("page {}: skipped {} posting(s) without a valid URL".format(page + 1, skipped))
             for job in page_jobs:
                 remote = job.get("remote")
                 if city:
@@ -893,7 +992,18 @@ def fetch_linkedin(args: argparse.Namespace) -> tuple[list[dict[str, Any]], list
             include_description=include_description, job_id=item.get("id"),
         )
         if include_description:
-            job["integrity"] = merge_integrity(job.get("integrity"), (detail.get("analysis") or {}).get("integrity"))
+            job["integrity"] = merge_integrity(job.get("integrity"), analysis.get("integrity"))
+            # Keep raw HTML evidence and its conclusion together, including
+            # contradictory sponsorship statements classified as unknown.
+            signals = posting_signals(analysis)
+            if signals["annual_gross_min"] is not None:
+                job["annual_gross_min"] = signals["annual_gross_min"]
+            if signals["german_evidence"]:
+                for field in ("german_required", "german_level", "german_evidence", "inferred"):
+                    job[field] = signals[field]
+            if signals["visa_sponsorship_evidence"]:
+                for field in ("visa_sponsorship", "visa_sponsorship_evidence"):
+                    job[field] = signals[field]
         if args.with_description and not include_description:
             job["description"] = None
         jobs.append(job)
@@ -1007,20 +1117,50 @@ def source_status_line(source: str, status: dict[str, Any]) -> str:
 def format_markdown(jobs: list[dict[str, Any]], statuses: dict[str, dict[str, Any]]) -> str:
     rows = []
     for job in jobs:
+        source = "freehire (redirect)" if job.get("link_type") == "freehire_redirect" else job.get("source")
         rows.append([
             job.get("title"), job.get("company"), job.get("location"), job.get("posted") or "",
             "yes" if job.get("remote") is True else "no" if job.get("remote") is False else "unknown",
-            job.get("german_required"), job.get("source"), job.get("url"),
+            job.get("german_required"), source, job.get("url"),
             "yes" if job.get("new") else "no",
+            job.get("german_level") or "unknown", job.get("german_fit", "unknown"),
+            job.get("visa_sponsorship", "unknown"),
+            job.get("annual_gross_min") if job.get("annual_gross_min") is not None else "unknown",
         ])
     table = markdown_table(
-        ["Title", "Company", "Location", "Posted", "Remote", "German", "Source", "URL", "New"],
+        ["Title", "Company", "Location", "Posted", "Remote", "German", "Source", "URL", "New",
+         "German level", "German fit", "Visa sponsorship", "Gross EUR/year (min)"],
         rows,
     )
     statuses_text = "\n".join("- " + source_status_line(source, status) for source, status in statuses.items())
     warnings = ["Integrity warning: posting {} requires review.".format(index + 1)
                 for index, job in enumerate(jobs) if not job.get("integrity", {}).get("ok", True)]
     return table + "\n\n" + statuses_text + ("\n\n" + "\n".join(warnings) if warnings else "")
+
+
+def sample_stats(jobs: list[dict[str, Any]]) -> dict[str, Any]:
+    german = dict.fromkeys(("required", "inferred", "nice_to_have", "not_required", "unknown"), 0)
+    remote = dict.fromkeys(("yes", "no", "unknown"), 0)
+    sponsorship = dict.fromkeys(("supported", "unavailable", "unknown"), 0)
+    for job in jobs:
+        requirement = "inferred" if job.get("inferred") else job.get("german_required")
+        german[requirement if requirement in german else "unknown"] += 1
+        mode = job.get("remote")
+        remote["yes" if mode is True else "no" if mode is False else "unknown"] += 1
+        visa = job.get("visa_sponsorship")
+        sponsorship[visa if visa in sponsorship else "unknown"] += 1
+    return {
+        "total": len(jobs), "german": german, "remote": remote, "visa_sponsorship": sponsorship,
+        "salary_disclosed": sum(bool(job.get("salary")) for job in jobs),
+    }
+
+
+def format_stats(stats: dict[str, Any]) -> str:
+    lines = ["Returned sample: {} jobs; {} with numeric salary".format(stats["total"], stats["salary_disclosed"])]
+    for key in ("german", "remote", "visa_sponsorship"):
+        counts = ", ".join("{}: {}".format(k, v) for k, v in stats[key].items())
+        lines.append("- {}: {}".format(key.replace("_", " ").capitalize(), counts))
+    return "\n".join(lines)
 
 
 def run_search(params: dict[str, Any]) -> dict[str, Any]:
@@ -1033,8 +1173,12 @@ def run_search(params: dict[str, Any]) -> dict[str, Any]:
         "companies": str(DEFAULT_COMPANIES),
         "remote": False,
         "english_only": False,
+        "german_level": None,
         "no_german_required": False,
         "salary_disclosed": False,
+        "min_salary": None,
+        "include_unknown_salary": False,
+        "stats": False,
         "hide_tracked": False,
         "limit": 100,
         "max_pages": 3,
@@ -1053,6 +1197,14 @@ def run_search(params: dict[str, Any]) -> dict[str, Any]:
 
     if not str(args.what or "").strip():
         raise ValueError("--what must not be empty")
+    if args.min_salary is not None and (type(args.min_salary) is not int or args.min_salary <= 0):
+        raise ValueError("--min-salary must be a positive integer in EUR")
+    if args.include_unknown_salary and args.min_salary is None:
+        raise ValueError("--include-unknown-salary requires --min-salary")
+    if args.german_level is not None:
+        args.german_level = str(args.german_level).strip().upper()
+        if args.german_level not in CEFR_LEVELS:
+            raise ValueError("--german-level must be one of: {}".format(", ".join(CEFR_LEVELS)))
     if args.max_pages < 1 or args.limit < 1 or args.days < 0 or args.radius < 0:
         raise ValueError("--max-pages, --limit, and --radius must be positive; --days cannot be negative")
     if args.linkedin_pages < 1 or args.linkedin_pages > 5:
@@ -1148,11 +1300,18 @@ def run_search(params: dict[str, Any]) -> dict[str, Any]:
     unique = deduplicate_jobs(all_jobs)
     unique = sorted(unique, key=lambda job: job.get("posted") or "", reverse=True)
     unique = mark_seen_jobs(unique, args.seen_file, args.only_new, args.limit)
+    if args.german_level:
+        for job in unique:
+            job["german_fit"] = german_fit(
+                args.german_level, job.get("german_level"), job.get("german_required", "unknown"),
+            )
     meta = {
         "query": {
             "what": args.what, "where": args.where, "radius": args.radius, "days": args.days,
             "sources": requested, "remote": args.remote, "english_only": args.english_only,
+            "german_level": args.german_level,
             "no_german_required": args.no_german_required, "salary_disclosed": args.salary_disclosed,
+            "min_salary": args.min_salary, "include_unknown_salary": args.include_unknown_salary,
             "hide_tracked": args.hide_tracked,
             "limit": args.limit, "max_pages": args.max_pages, "linkedin_pages": args.linkedin_pages,
             "dbj_role": args.dbj_role, "dbj_level": args.dbj_level, "only_new": args.only_new,
@@ -1164,6 +1323,8 @@ def run_search(params: dict[str, Any]) -> dict[str, Any]:
         meta["title_filtered"] = title_filtered
     if args.hide_tracked:
         meta["tracker_filtered"] = tracker_filtered
+    if args.stats:
+        meta["stats"] = sample_stats(unique)
     return {"meta": meta, "jobs": unique}
 
 
@@ -1185,8 +1346,13 @@ def main() -> int:
                         help="ATS company catalog JSON (default: ../assets/companies.json)")
     parser.add_argument("--remote", action="store_true", help="Keep explicitly remote postings")
     parser.add_argument("--english-only", action="store_true", help="Drop ads where German is required")
+    parser.add_argument("--german-level", type=str.upper, choices=CEFR_LEVELS,
+                        help="Annotate fit for your CEFR German level without filtering results")
     parser.add_argument("--no-german-required", action="store_true",
                         help="Keep only ads that explicitly say German is not required")
+    parser.add_argument("--min-salary", type=int, help="Minimum confirmed gross annual EUR pay (range floor)")
+    parser.add_argument("--include-unknown-salary", action="store_true", help="Keep unclear pay with --min-salary")
+    parser.add_argument("--stats", action="store_true", help="Summarize returned jobs (stderr for CSV)")
     parser.add_argument("--salary-disclosed", action="store_true",
                         help="Keep only ads with a disclosed numeric salary")
     parser.add_argument("--hide-tracked", action="store_true",
@@ -1228,7 +1394,10 @@ def main() -> int:
     if args.format == "json":
         output = json_text(result)
     elif args.format == "csv":
-        fields = ["id", "source", "title", "company", "location", "remote", "url", "posted", "employment_type", "salary", "ad_language", "german_required", "new", "integrity_ok", "integrity_issues"]
+        fields = ["id", "source", "title", "company", "location", "remote", "url", "posted",
+                  "employment_type", "salary", "ad_language", "german_required", "new", "integrity_ok",
+                  "integrity_issues", "german_level", "german_fit", "visa_sponsorship", "link_type",
+                  "annual_gross_min", "inferred"]
         if args.with_description:
             fields.append("description")
         csv_jobs = [{**job, "integrity_ok": job.get("integrity", {}).get("ok", True),
@@ -1236,6 +1405,12 @@ def main() -> int:
         output = csv_text(csv_jobs, fields)
     else:
         output = format_markdown(jobs, statuses)
+    if args.stats and args.format != "json":
+        summary = format_stats(result["meta"]["stats"])
+        if args.format == "csv":
+            print(summary, file=sys.stderr)
+        else:
+            output += "\n\n" + summary
     write_output(output, args.out)
     for source, status in statuses.items():
         print(source_status_line(source, status), file=sys.stderr)
