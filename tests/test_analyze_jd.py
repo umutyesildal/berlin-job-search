@@ -16,6 +16,19 @@ REFERENCE_DATE = date(2026, 11, 22)
 
 
 class AnalyzeJobAdTests(unittest.TestCase):
+    def test_ceiling_is_not_a_guaranteed_salary(self):
+        result = analyze("Maximum gross annual salary: EUR 60,000", as_of=REFERENCE_DATE)
+        self.assertIsNone(result["annual_gross_min"])
+        self.assertIsNone(result["visa_salary_check"])
+
+    def test_language_preference_and_adjacent_levels(self):
+        self.assertEqual(analyze("Fluent German is highly desirable.")["german_required"], "nice_to_have")
+        self.assertEqual(analyze("English at C1\nGerman at B2")["german_level"], "B2")
+        required = analyze("German B2+ required.")["german_level"]
+        self.assertEqual(required, "B2+")
+        self.assertEqual(german_fit("B2", required, "required"), "unknown")
+        self.assertEqual(german_fit("C1", required, "required"), "meets")
+
     def test_german_required_explicit_phrasings(self):
         cases = [
             "Wir erwarten fließende Deutschkenntnisse.",

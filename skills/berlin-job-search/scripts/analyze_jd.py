@@ -28,7 +28,7 @@ ENGLISH_STOPWORDS = set(
 CEFR_LEVELS = ("A1", "A2", "B1", "B2", "C1", "C2")
 GERMAN_SUBJECT = r"\b(?:german(?:\s+language)?(?:\s+skills?)?|deutsch(?:[- ]?kenntnisse)?)\b"
 CEFR_TOKEN = (
-    r"\b(?P<level>[abc][12])\b\+?"
+    r"\b(?P<level>[abc][12]\b\+?)"
     r"(?P<alternative>\s*(?:[-–—/]|or|oder|to|bis)\s*[abc][12]\b\+?)*"
     r"(?:[- ](?:level|niveau))?"
 )
@@ -82,7 +82,7 @@ GERMAN_MANDATORY = re.compile(
     r"erforderlich|notwendig|vorausgesetzt|voraussetzung|pflicht|ein muss|muss)\b", re.I,
 )
 GERMAN_QUALIFIER = re.compile(
-    GERMAN_PREDICATE + r"(?:(?:a|an|ein)\s+)?"
+    GERMAN_PREDICATE + r"(?:(?:highly|strongly|particularly|sehr|besonders)\s+)?(?:(?:a|an|ein)\s+)?"
     r"(?:plus|bonus|advantage|advantageous|nice[- ]to[- ]have|preferred|optional|"
     r"desirable|(?:von\s+)?vorteil|wünschenswert|wuenschenswert)\b(?!\s*:)",
     re.I,
@@ -177,7 +177,7 @@ UNCERTAIN_PAY_BASIS = re.compile(
     r"\b(?:net(?:to)?|after tax(?:es)?|nach steuern|fte|full[- ]time equivalent|full[- ]time basis|"
     r"based on full[- ]time|vollzeitbasis|bei vollzeit|anteilig|pro[- ]rata|"
     r"on[- ]target earnings|ote|total compensation|gesamtvergütung|bonus|boni|commission|provision|"
-    r"up to|bis zu)\b"
+    r"up to|bis zu|max(?:imum|imal)?|ceiling|höchstens|hoechstens|obergrenze)\b"
 )
 FULL_TIME = re.compile(r"\b(?:full[- ]time|vollzeit)\b")
 PART_TIME = re.compile(r"\b(?:part[- ]time|teilzeit)\b", re.I)
@@ -431,9 +431,12 @@ def german_fit(candidate: str, required: Optional[str], requirement: str) -> str
         return "not_required"
     candidate = candidate.strip().upper()
     required = required.strip().upper() if required else None
-    if requirement != "required" or candidate not in CEFR_LEVELS or required not in CEFR_LEVELS:
+    base = required.rstrip("+") if required else None
+    if requirement != "required" or candidate not in CEFR_LEVELS or base not in CEFR_LEVELS:
         return "unknown"
-    return "meets" if CEFR_LEVELS.index(candidate) >= CEFR_LEVELS.index(required) else "below"
+    if candidate == base and required != base:
+        return "unknown"  # A plain B2 self-rating does not establish B2+.
+    return "meets" if CEFR_LEVELS.index(candidate) >= CEFR_LEVELS.index(base) else "below"
 
 
 def _german_mentions(text: str) -> Iterator[tuple[int, int, bool, Optional[str]]]:
@@ -443,7 +446,8 @@ def _german_mentions(text: str) -> Iterator[tuple[int, int, bool, Optional[str]]
         for match in pattern.finditer(text):
             # In unpunctuated lists like "English C1 German B2", C1 belongs to English.
             if pattern is GERMAN_LEVEL_BEFORE and re.search(
-                r"\b(?:english|englisch\w*)\s*:?\s*$", text[max(0, match.start() - 35):match.start()], re.I
+                r"\b(?:english|englisch\w*)\s*[:(]?\s*(?:(?:at|on|auf|level|niveau|at least|mindestens)\s+){0,3}$",
+                text[max(0, match.start() - 35):match.start()], re.I
             ):
                 continue
             if pattern is GERMAN_LEVEL_AFTER and re.match(
